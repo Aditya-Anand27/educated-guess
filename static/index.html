@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Educated Guess</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>Educated <em>Guess</em></h1>
+  <nav class="nav">
+    <button data-nav="today" class="active">Today</button>
+    <button data-nav="deck">Reference deck <span id="due-pill" class="pill" hidden></span></button>
+    <button data-nav="progress">Progress</button>
+  </nav>
+  <div class="top-actions">
+    <span id="mode-badge" class="badge"></span>
+    <button id="btn-traces" class="ghost">Behind the scenes</button>
+  </div>
+</header>
+
+<main>
+  <section id="screen-today" class="screen"></section>
+  <section id="screen-case" class="screen" hidden></section>
+  <section id="screen-deck" class="screen" hidden></section>
+  <section id="screen-progress" class="screen" hidden></section>
+</main>
+
+<aside id="drawer" class="drawer" hidden>
+  <div class="drawer-head"><h3>Behind the scenes</h3><button id="drawer-close" class="ghost">Close</button></div>
+  <div id="drawer-body"></div>
+</aside>
+<div id="tooltip" class="tooltip" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

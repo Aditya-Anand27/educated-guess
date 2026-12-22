@@ -1,0 +1,46 @@
+[
+  {"id": "p1", "case": "in-2w-sales", "planted": "Counts the fleet (a stock) as annual sales (a flow)",
+   "reasoning": "310M households, 50% own a two-wheeler because NFHS says about half, so 155M two-wheelers. Sanity check: about one for every 9 people, which seems reasonable.",
+   "final": "155M", "low": "100M", "high": "200M",
+   "expect": ["stock_flow"], "outcome": "flawed_logic"},
+
+  {"id": "p2", "case": "in-car-sales", "planted": "Applies a share of households to the number of people",
+   "reasoning": "population = 1.44B   # census\ncar_ownership = 8%   # NFHS survey\nfleet = population * car_ownership\ncar_life_years = 12   # typical replacement cycle\nnew_buyers = 1.5M   # industry growth data\nanswer = fleet / car_life_years + new_buyers\nSanity check: compare with Maruti selling about 2M a year.",
+   "final": "11M", "low": "5M", "high": "20M",
+   "expect": ["wrong_base"], "outcome": "flawed_logic"},
+
+  {"id": "p3", "case": "sg-mrt", "planted": "Annual trips given as the daily answer",
+   "reasoning": "population = 6M   # total population, official figure\ntrips_per_person_year = 200   # typically commute about 200 days\nanswer = population * trips_per_person_year\nSanity check: seems reasonable for a transit city.",
+   "final": "1.2B", "low": "800M", "high": "2B",
+   "expect": ["period_mismatch"], "outcome": "flawed_logic"},
+
+  {"id": "p4", "case": "sg-changi", "planted": "Doubles aircraft movements that already count both directions",
+   "reasoning": "movements_per_day = 1000   # one every 90 seconds, a known Changi figure\npax_per_movement = 185   # typical load, since most are full widebodies\nboth_ways = 2   # arrivals and departures\ndays = 365   # calendar year\nanswer = movements_per_day * pax_per_movement * both_ways * days\nSanity check: compare with Heathrow at about 80M.",
+   "final": "135M", "low": "90M", "high": "180M",
+   "expect": ["double_count"], "outcome": "flawed_logic"},
+
+  {"id": "p5", "case": "sg-hdb", "planted": "Final answer typed with an extra zero",
+   "reasoning": "households = 1.44M   # census household count\nhdb_share = 78%   # official HDB share of households\nanswer = households * hdb_share\nSanity check: about 80% of people live in HDB, which matches.",
+   "final": "11M", "low": "8M", "high": "15M",
+   "expect": ["final_mismatch"], "outcome": "flawed_logic"},
+
+  {"id": "p6", "case": "in-phones", "planted": "Two wrong assumptions that cancel out",
+   "reasoning": "smartphone_users = 1.3B   # because almost everyone has one now\nreplace_years = 8   # people usually keep phones a long time\nanswer = smartphone_users / replace_years\nSanity check: compare with about 150M from news, seems right.",
+   "final": "162M", "low": "120M", "high": "200M",
+   "expect": [], "outcome": "accident"},
+
+  {"id": "p7", "case": "in-air-pax", "planted": "Nothing: a clean answer (tests for false alarms)",
+   "reasoning": "flights_per_day = 3100   # DGCA reports about 3,100 departures\nseats_per_flight = 180   # typical A320, a known figure\nload_factor = 85%   # airlines report mid-80s, industry data\ndays = 365   # calendar year, a known figure\nanswer = flights_per_day * seats_per_flight * load_factor * days\nSanity check: about 470k a day seems reasonable.",
+   "final": "173M", "low": "120M", "high": "250M",
+   "expect": [], "outcome": "solid"},
+
+  {"id": "p8", "case": "in-2w-sales", "planted": "Replacement only; forgets first-time buyers in a growing market",
+   "reasoning": "households = 310M   # census projection\nown_share = 50%   # NFHS survey\nlife_years = 10   # typically kept about a decade\nanswer = households * own_share / life_years\nSanity check: about 1.3M a month, which seems reasonable.",
+   "final": "15.5M", "low": "10M", "high": "25M",
+   "expect": ["missing_growth"], "outcome": "solid"},
+
+  {"id": "p9", "case": "in-upi", "planted": "Multiplication slip along the way, carried into the final answer",
+   "reasoning": "350M people use UPI based on NPCI data, each makes about 48 payments a month because most pay daily, so 1.2B payments a month. Sanity check: seems reasonable.",
+   "final": "1.2B", "low": "800M", "high": "2B",
+   "expect": ["checkpoint_slip", "final_mismatch"], "outcome": "flawed_logic"}
+]

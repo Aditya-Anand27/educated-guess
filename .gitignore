@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.DS_Store
+.env
+# local practice data
+data/educated_guess.db
+data/traces.jsonl

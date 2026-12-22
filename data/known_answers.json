@@ -1,0 +1,52 @@
+[
+  {"_note": "Mock stand-in for the web search the vetter will do in live mode. Figures written from memory: approximate and UNVERIFIED."},
+
+  {"id": "ka-in-birds", "market": "IN", "match": [["bird"], ["species", "kinds", "types", "varieties"]],
+   "question": "How many bird species have been recorded in India?",
+   "answer": 1350, "unit": "species", "kind": "stock", "period": "none",
+   "definition": "Bird species on the national checklist for India, including regular migrants.",
+   "source": "Indian bird checklists (e.g. the Praveen et al. checklist)",
+   "ambiguity": "Checklists differ by roughly 5% depending on taxonomy and whether rare vagrants count."},
+
+  {"id": "ka-sg-birds", "market": "SG", "match": [["bird"], ["species", "kinds", "types", "varieties"]],
+   "question": "How many bird species have been recorded in Singapore?",
+   "answer": 410, "unit": "species", "kind": "stock", "period": "none",
+   "definition": "Bird species on the Singapore checklist, including migrants.",
+   "source": "Nature Society (Singapore) bird checklist",
+   "ambiguity": "Counts vary with whether escaped cage birds and vagrants are included."},
+
+  {"id": "ka-in-languages", "market": "IN", "match": [["language"]],
+   "question": "How many languages in India have more than 10,000 speakers?",
+   "answer": 121, "unit": "languages", "kind": "stock", "period": "none",
+   "definition": "Languages with 10,000 or more speakers in the 2011 Census.",
+   "source": "Census of India 2011, language tables",
+   "ambiguity": "Very different answers for different definitions: 22 scheduled languages, 121 languages with 10,000+ speakers, about 19,500 mother tongues reported. Pick one before you start."},
+
+  {"id": "ka-in-stations", "market": "IN", "match": [["railway", "train"], ["station"]],
+   "question": "How many railway stations are there in India?",
+   "answer": 7300, "unit": "stations", "kind": "stock", "period": "none",
+   "definition": "Stations on the Indian Railways network, 2024.",
+   "source": "Indian Railways year book",
+   "ambiguity": "Halts and flag stations are sometimes counted separately."},
+
+  {"id": "ka-sg-primary", "market": "SG", "match": [["primary"], ["school"]],
+   "question": "How many primary schools are there in Singapore?",
+   "answer": 180, "unit": "schools", "kind": "stock", "period": "none",
+   "definition": "MOE and government-aided primary schools, 2024.",
+   "source": "Ministry of Education school directory",
+   "ambiguity": null},
+
+  {"id": "ka-in-atms", "market": "IN", "match": [["atm", "cash machine"]],
+   "question": "How many ATMs are there in India?",
+   "answer": 2.55e5, "unit": "ATMs", "kind": "stock", "period": "none",
+   "definition": "ATMs and cash recyclers deployed by banks and white-label operators, 2024.",
+   "source": "RBI bank-wise ATM statistics",
+   "ambiguity": null},
+
+  {"id": "ka-in-starbucks", "market": "IN", "match": [["starbucks"]],
+   "question": "How many Starbucks stores are there in India?",
+   "answer": 450, "unit": "stores", "kind": "stock", "period": "none",
+   "definition": "Tata Starbucks stores operating in India, end of 2024.",
+   "source": "Tata Consumer Products annual report",
+   "ambiguity": null}
+]
