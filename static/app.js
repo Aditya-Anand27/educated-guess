@@ -23,10 +23,17 @@ function stopTimer() { clearInterval(state.timer); state.timer = null; }
 const dots = (n) => "●".repeat(n) + "○".repeat(5 - n);
 const factorText = (f, dir) => f == null ? "?" : (f < 1.05 ? "spot on" : `${f}x ${dir === "high" ? "too high" : "too low"}`);
 
+function setMode(d) {
+  const b = $("#mode-badge");
+  b.textContent = d.mode === "live" ? `Live: Claude · $${d.spend.usd.toFixed(2)} spent` : "Mock mode: rules, no AI";
+  b.title = d.mode === "live" ? `${d.model}, ${d.spend.calls} calls so far (estimated cost)` : `Why mock: ${d.why_mock}`;
+  state.live = d.mode === "live";
+}
+
 // ---------- today ----------
 async function loadToday(force) {
   const d = force ? await api("/api/set/new", {}) : await api("/api/today");
-  $("#mode-badge").textContent = d.mode === "live" ? "Live" : "Mock mode: rules, no AI";
+  setMode(d);
   setDue(d.due_cards);
   const s = d.set;
   const done = s.cases.filter((c) => c.attempt).length;
@@ -89,11 +96,12 @@ async function vetTopic() {
       ${v.rewrites.length ? `<p class="small"><b>Better as a case:</b> ${v.rewrites.map((w) => `<button class="link" data-rewrite="${esc(w)}">${esc(w)}</button>`).join(" · ")}</p>` : ""}
       ${vd.can_add ? `<div class="row"><button id="byo-add" class="primary">${vd.scored ? "Add to today's cases" : "Add for logic review only"}</button>
         <span class="small muted">Will be asked as: <b>${esc(p.question)}</b></span></div>` : ""}
-      <p class="small muted">Mock mode: check 1 uses a small stand-in bank, check 2 uses rules. <button class="link" id="byo-trace">What the vetter did</button></p>`;
+      ${a.url ? `<p class="small">Source: <a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${esc(a.source)}</a></p>` : ""}
+      <p class="small muted">${v.by === "claude" ? "Checked by Claude, with a web search. A figure counts only if it came from a page the search actually returned." : "Mock mode: check 1 uses a small stand-in bank, check 2 uses rules."} <button class="link" id="byo-trace">What the vetter did</button></p>`;
     for (const b of document.querySelectorAll("[data-rewrite]")) b.onclick = () => { $("#byo-q").value = b.dataset.rewrite; vetTopic(); };
     $("#byo-trace").onclick = () => openTraces(v.scope);
     if (vd.can_add) $("#byo-add").onclick = async () => {
-      const d = await api("/api/custom/add", { question, market });
+      const d = await api("/api/custom/add", { question, market, scope: v.scope });
       await loadToday(); startCase(d.case_id);
     };
   } catch (e) { $("#byo-err").textContent = e.message; $("#byo-out").innerHTML = ""; }
@@ -233,6 +241,7 @@ function reviewHtml(r, aid) {
     <p class="small muted">${esc(r.range_note)}</p>
     ${r.biggest ? `<div class="callout"><h4>Biggest mistake: ${esc(r.biggest.title)}</h4><div class="small">${esc(r.biggest.detail)}</div></div>` : ""}
     <div class="callout good"><h4>Done well</h4><div class="small">${esc(r.good)}</div></div>
+    <p class="small muted">${r.reviewed_by === "claude" ? "Logic reviewed by Claude, without seeing the answer. Every number and comparison is worked out in code." : "Logic reviewed by rules (mock mode)."}</p>
 
     <div class="section"><h3>Logic</h3><p class="muted small" style="margin-top:0">Checked before looking at the real answer.</p>${findings}</div>
 
@@ -300,10 +309,20 @@ async function loadDeck() {
   }
 }
 
+function evalBlock(by, ev) {
+  return `<h4 style="margin:12px 0 4px">${by === "claude" ? `Claude (${esc(ev.model || "")})` : "Rules"}</h4>
+    <p style="margin:0">Caught <b>${ev.caught} of ${ev.planted_errors}</b> planted mistakes, raised <b>${ev.false_alarms}</b> false alarm${ev.false_alarms === 1 ? "" : "s"},
+      and gave the right verdict on <b>${ev.outcomes_right} of ${ev.cases}</b> answers.</p>
+    <details class="small"><summary>Per test answer</summary><table><thead><tr><th>Planted mistake</th><th>Caught</th><th>Missed</th><th>False alarms</th><th>Verdict</th></tr></thead><tbody>
+    ${ev.rows.map((r) => `<tr><td>${esc(r.planted)}</td><td>${esc(r.caught.join(", ") || "–")}</td><td class="${r.missed.length ? "off" : ""}">${esc(r.missed.join(", ") || "–")}</td>
+      <td class="${r.false_alarms.length ? "off" : ""}">${esc(r.false_alarms.join(", ") || "–")}</td><td class="${r.outcome === r.expected_outcome ? "ok" : "off"}">${esc(r.outcome)}</td></tr>`).join("")}</tbody></table></details>`;
+}
+
 // ---------- progress ----------
 async function loadProgress() {
   const p = await api("/api/progress");
-  const ev = p.reviewer.eval;
+  setMode(p);
+  const evals = p.reviewer.eval || {};
   const hit = p.range_total ? Math.round((100 * p.range_hits) / p.range_total) : null;
   const max = Math.max(1, ...p.findings.map((f) => f.count), ...p.driver_types.map((d) => d.count));
   const bars = (items, label) => items.length ? items.map((i) => `<div class="bar-row"><span>${esc(label(i))}</span>
@@ -325,13 +344,10 @@ async function loadProgress() {
       <div class="card"><h3 style="margin:0 0 8px">Assumptions you get wrong, by type</h3>${bars(p.driver_types, (d) => d.type)}
         <p class="muted small">The case setter leans towards cases that test these.</p></div>
     </div>
-    <div class="card section"><div class="head-row"><h3 style="margin:0">How reliable is the reviewer?</h3><button id="btn-eval" class="ghost">Run the reviewer test</button></div>
-      ${ev ? `<p>On answers with deliberately planted mistakes, it caught <b>${ev.caught} of ${ev.planted_errors}</b>, raised <b>${ev.false_alarms}</b> false alarm${ev.false_alarms === 1 ? "" : "s"},
-          and gave the right verdict on <b>${ev.outcomes_right} of ${ev.cases}</b> answers.</p>
-          <details class="small"><summary>Per test answer</summary><table><thead><tr><th>Planted mistake</th><th>Caught</th><th>Missed</th><th>False alarms</th><th>Verdict</th></tr></thead><tbody>
-          ${ev.rows.map((r) => `<tr><td>${esc(r.planted)}</td><td>${esc(r.caught.join(", ") || "–")}</td><td class="${r.missed.length ? "off" : ""}">${esc(r.missed.join(", ") || "–")}</td>
-            <td class="${r.false_alarms.length ? "off" : ""}">${esc(r.false_alarms.join(", ") || "–")}</td><td class="${r.outcome === r.expected_outcome ? "ok" : "off"}">${esc(r.outcome)}</td></tr>`).join("")}</tbody></table></details>`
-        : `<p class="muted">Not run yet.</p>`}
+    <div class="card section"><div class="head-row"><h3 style="margin:0">How reliable is the reviewer?</h3>
+        <span><button id="btn-eval" class="ghost">Test the rules</button>${state.live ? ` <button id="btn-eval-live" class="ghost" title="About 18 Claude calls">Test Claude (~$0.25)</button>` : ""}</span></div>
+      <p class="small muted">Nine test answers with deliberately planted mistakes. The rules were tuned on these same answers, so their score is flattering; Claude has never seen them.</p>
+      ${Object.keys(evals).length ? Object.entries(evals).map(([by, ev]) => evalBlock(by, ev)).join("") : `<p class="muted">Not run yet.</p>`}
       <p class="small muted">You disagreed with ${p.reviewer.disputes} of ${p.reviewer.findings_shown} findings shown to you.</p></div>
     <div class="card section"><h3 style="margin:0 0 8px">History</h3>
       ${p.history.length ? `<table><thead><tr><th>Day</th><th>Case</th><th class="num">Off by</th><th>Range</th><th>Verdict</th><th class="num">Time</th></tr></thead><tbody>
@@ -339,6 +355,10 @@ async function loadProgress() {
           <td class="num">${h.factor != null ? `${h.factor}x ${h.direction}` : "–"}</td><td>${!h.scored ? '<span class="muted">–</span>' : h.in_range ? '<span class="ok">hit</span>' : '<span class="off">miss</span>'}</td>
           <td class="small">${esc(h.outcome_label)}</td><td class="num">${fmtSecs(h.seconds)}</td></tr>`).join("")}</tbody></table>` : `<p class="muted">No cases yet.</p>`}</div>`;
   $("#btn-eval").onclick = async () => { $("#btn-eval").disabled = true; await api("/api/eval/run", {}); loadProgress(); };
+  if ($("#btn-eval-live")) $("#btn-eval-live").onclick = async () => {
+    $("#btn-eval-live").disabled = true; $("#btn-eval-live").textContent = "Testing… (a minute or two)";
+    try { await api("/api/eval/run", { live: true }); } finally { loadProgress(); }
+  };
   for (const b of document.querySelectorAll("[data-open]")) b.onclick = () => openAttempt(b.dataset.open);
   wireChart(p.history);
 }

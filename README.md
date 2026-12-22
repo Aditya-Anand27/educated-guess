@@ -2,13 +2,44 @@
 
 A trainer for MBA case guesstimates, with cases set in India and Singapore. You solve a sizing question the way you would in an interview. Four agents set and check your number, your reasoning and your assumptions, and track whether you improve over weeks.
 
-**Current state: mock mode.** All four agents run on rules and a hand-written bank. There are no AI calls and no cost. **The case figures and benchmarks were written from memory and are unverified**; live mode will check them against sources.
+**Two modes.**
+- **Mock mode** needs nothing but Python. All four agents run on rules and a hand-written bank, at no cost.
+- **Live mode** uses Claude (`claude-opus-5-5`) for the reasoning reviewer and the case vetter. The case setter and the reference deck still run on rules.
+
+**The bank's case figures and benchmarks were written from memory and are unverified.** Topics you check with the live vetter get real, sourced figures.
 
 ## Run
+**Mock mode:** no install needed.
 ```bash
-python3 server.py
+python3 server.py --mock
 ```
-Open http://localhost:8766. It uses only the Python standard library.
+
+**Live mode:** uses your own Anthropic credentials.
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+```
+```bash
+ant auth login        # or: export ANTHROPIC_API_KEY=...
+```
+```bash
+.venv/bin/python server.py
+```
+Open http://localhost:8766. At startup the server checks your credentials with a free call. If anything is missing (the package, a sign-in or a key, or the network), it starts in mock mode and prints the reason.
+
+### Keys and cost
+- **The app never reads, stores or logs your key.** The Anthropic SDK finds your credentials itself, from `ANTHROPIC_API_KEY` or an `ant auth login` sign-in. Never put a key in this repo: `.env` is git-ignored, but an environment variable is safer still.
+- **Set a spending cap:** prepaid credit with auto-reload off, or a spend limit on a workspace you create for this app.
+- **The header badge shows the estimated spend so far.** Every Claude call is logged with its tokens, searches, cost and time under **Behind the scenes**.
+
+Rough costs per action, measured:
+
+| Action | Claude calls | Cost |
+|---|---|---|
+| Reviewing a solved case | 2 | ~$0.02 |
+| Vetting a topic with web search | 2 | ~$0.25 |
+| The planted-mistakes test | 18 | ~$0.25 |
+
+$5 of credit covers a lot of practice.
 
 ## The loop
 1. **Today:** about 5 cases, from both markets and different industries.
@@ -19,12 +50,12 @@ Open http://localhost:8766. It uses only the Python standard library.
 6. **Progress:** your typical miss, how often your 90% ranges hit, which logic errors you repeat, and which kind of assumption you get wrong.
 
 ## The agents
-| Agent | File | What it does in mock mode | What it will do in live mode |
+| Agent | File | Mock mode | Live mode |
 |---|---|---|---|
-| Case setter | `agents/case_setter.py` | Picks 5 cases from `data/cases.json`. Every candidate goes through a quality gate, and rejections are logged (2 are planted to be rejected). Balances the two markets, avoids repeating an industry, and leans towards the assumption types you get wrong | Searches recent news, filings and statistics for new cases with a sourced answer, behind the same gate |
-| Reasoning reviewer | `agents/reviewer.py` | Reads your sentences into a tree with rules. **Pass A** (before it sees the answer): stock vs. flow, time-period slips, a household share applied to people, double counting, replacement without growth, arithmetic, unstated assumptions, missing sanity check. **Pass B** (with the answer): compares each assumption with benchmarks and works out what fixing each one alone would do. Labels the outcome (solid / sound logic, wrong facts / flawed logic / right by accident) | Claude reads your reasoning and does the logic critique; the arithmetic and what-if checks stay in code |
-| Case vetter | `agents/vetter.py` | Checks a topic you suggest: is there a determinable answer, and can it be reasoned to? (see below) | Searches for the published figure and its definition; Claude judges whether it can be reasoned to |
-| Reference-deck researcher | `agents/researcher.py` | Turns wrong assumptions into cards from `data/benchmarks.json` | Researches each number with web search and drops any figure whose URL the search didn't return |
+| Case setter | `agents/case_setter.py` | Picks 5 cases from `data/cases.json`. Every candidate goes through a quality gate, and rejections are logged (2 are planted to be rejected). Balances the two markets, avoids repeating an industry, and leans towards the assumption types you get wrong | *Not yet:* search recent news, filings and statistics for new cases with a sourced answer, behind the same gate |
+| Reasoning reviewer | `agents/reviewer.py` | Reads your sentences into a tree with rules. **Pass A** (before it sees the answer): stock vs. flow, time-period slips, a household share applied to people, double counting, replacement without growth, arithmetic, unstated assumptions, missing sanity check. **Pass B** (with the answer): compares each assumption with benchmarks and works out what fixing each one alone would do. Labels the outcome (solid / sound logic, wrong facts / flawed logic / right by accident) | **Live.** Claude reads your reasoning into a tree, faithfully, mistakes included. Then, without seeing the answer, it critiques the logic and maps your steps to benchmark drivers. Arithmetic checks, scoring and what-if checks stay in code |
+| Case vetter | `agents/vetter.py` | Checks a topic you suggest: is there a determinable answer, and can it be reasoned to? (see below) | **Live.** Claude searches the web for the published figure and its definition, then judges both checks. A figure counts only if it came from a page the search actually returned. Otherwise the case is logic review only |
+| Reference-deck researcher | `agents/researcher.py` | Turns wrong assumptions into cards from `data/benchmarks.json` | *Not yet:* research each number with web search, dropping any figure whose URL the search didn't return |
 
 ## Bring your own case
 Type a topic on the Today page, e.g. *How many bird species are there in India?*, and the **case vetter** (`agents/vetter.py`) checks two things in order:
@@ -39,7 +70,9 @@ The verdict is one of:
 
 For recall topics it suggests better questions, about behaviour around the topic.
 
-**Mock limits:** check 1 only knows the 7 stand-in topics in `data/known_answers.json` (unverified figures), and check 2 uses keyword rules. In live mode, Claude would do both, searching the web for the answer and its definition.
+**Mock limits:** check 1 only knows the 7 stand-in topics in `data/known_answers.json` (unverified figures), and check 2 uses keyword rules.
+
+**In live mode, Claude does both checks.** For example, it found 1,358 bird species in India (the Zoological Survey of India's 2023 checklist), with a note that other checklists range from 1,211 to 1,401 depending on what counts. It found 2,906 dentists in Singapore (Singapore Dental Council, end-2025). A figure the search can't back with a page it returned is dropped, so the case becomes logic review only and can't be scored on a made-up number.
 
 `engine.py` does all the maths in plain code: Indian and Singaporean number formats (lakh, crore, M, B, %), evaluating the tree, and the what-if checks.
 
@@ -47,7 +80,23 @@ For recall topics it suggests better questions, about behaviour around the topic
 ```bash
 python3 eval_reviewer.py
 ```
-This runs the reviewer on 9 answers with deliberately planted mistakes (`data/planted.json`) and reports what it caught, what it missed and any false alarms. It currently catches 8 of 8 with 0 false alarms. **That number is flattering:** I tuned the rules on these same 9 answers. A fair test needs new planted answers the rules haven't seen. The Progress page also counts how often you disagree with a finding.
+```bash
+.venv/bin/python eval_reviewer.py --live
+```
+These run the reviewer on 9 answers with deliberately planted mistakes (`data/planted.json`) and report what it caught, what it missed and any false alarms. The first command tests the rules; the second tests Claude.
+
+| Reviewer | Caught | False alarms | Right verdict |
+|---|---|---|---|
+| Rules | 8 of 8 | 0 | 9 of 9 |
+| Claude (`claude-opus-5-5`) | 8 of 8 | 2 | 9 of 9 |
+
+**How to read these numbers:**
+- **The rules' score is flattering.** I tuned them on these same 9 answers.
+- **Claude never saw the test answers.** Both of its "false alarms" are the same flag: no first-time buyers in a growing market (two-wheelers and phones). That's arguably a fair point that the test didn't plant.
+- **Claude also catches what the rules can't.** In one test answer it noticed that a "sanity check" only converted the answer into per-day units, and that households owning a bike isn't the same as the number of bikes.
+- **Nine answers is a small test.** More planted answers are the next step.
+
+The Progress page also counts how often you disagree with a finding.
 
 ## Running the case setter nightly
 ```bash
@@ -56,4 +105,6 @@ python3 -m agents.case_setter
 This prepares the day's set. To run it automatically, add it to a scheduled job such as cron or launchd.
 
 ## Data
-Everything is stored locally in `data/`: `educated_guess.db` (sets, attempts, cards, disputes), `traces.jsonl` (every agent step, shown under **Behind the scenes**) and `reviewer_eval.json`. Delete them to start over.
+Everything is stored locally in `data/`: `educated_guess.db` (sets, attempts, cards, disputes), `traces.jsonl` (every agent step and Claude call, shown under **Behind the scenes**), and `reviewer_eval.json` / `reviewer_eval_live.json`. Delete them to start over. The database and traces are git-ignored.
+
+Set `EG_MODEL` to use a different Claude model.

@@ -1,5 +1,7 @@
-"""Educated Guess: local server. Standard library only.
-Run:  python3 server.py   then open http://localhost:8766"""
+"""Educated Guess: local server.
+Run:  python3 server.py          live if the anthropic package and credentials are found, else mock
+      python3 server.py --mock   force mock mode (rules only, no AI, no cost)
+then open http://localhost:8766"""
 import json, os, statistics, sys, time
 from datetime import date
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
@@ -7,11 +9,11 @@ from urllib.parse import urlparse, parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine, store, eval_reviewer
-from agents import case_setter, reviewer, researcher, vetter
+from agents import case_setter, llm, reviewer, researcher, vetter
 
 STATIC = os.path.join(store.ROOT, "static")
 PORT = int(os.environ.get("PORT", 8766))
-MODE = "mock"
+VETS = {}  # vetter results by scope, so adding a topic doesn't pay for a second web search
 
 
 class ApiError(Exception):
@@ -39,13 +41,18 @@ def get_case(cid):
 
 # ---------- API ----------
 
+def mode_info():
+    return {"mode": llm.MODE, "model": llm.MODEL if llm.is_live() else None,
+            "why_mock": None if llm.is_live() else llm.WHY_MOCK, "spend": llm.spend()}
+
+
 def api_today(q):
     s = case_setter.build_set(today())
-    return {"set": s, "due_cards": len(researcher.due_cards()), "mode": MODE}
+    return {"set": s, "due_cards": len(researcher.due_cards()), **mode_info()}
 
 
 def api_new_set(body):
-    return {"set": case_setter.build_set(today(), force=True), "mode": MODE}
+    return {"set": case_setter.build_set(today(), force=True), **mode_info()}
 
 
 def api_start(body):
@@ -74,16 +81,16 @@ def api_read(body):
     if len(reasoning) < 15:
         raise ApiError("write out your reasoning first")
     final, low, high = _numbers(body)
-    tree, notes = reviewer.read_reasoning(reasoning)
     scope = f"attempt:{a['id']}"
+    tree, notes = reviewer.read(reasoning, scope)
     store.trace(scope, "reviewer", "read your reasoning into a tree",
-                {"from": notes["source"], "steps": len(tree.splitlines()), "stated_totals": len(notes.get("checkpoints", [])),
-                 "error": notes.get("error")})
+                {"from": notes["source"], "by": notes.get("reader", "rules"), "steps": len(tree.splitlines()), "stated_totals": len(notes.get("checkpoints", [])),
+                 "error": notes.get("error")}, mode=llm.MODE)
     now = time.time()
     with store.db() as c:
         c.execute("UPDATE attempts SET submitted=?, seconds=?, reasoning=?, final=?, low=?, high=?, notes=? WHERE id=?",
                   (now, now - a["started"], reasoning, final, low, high, json.dumps(notes), a["id"]))
-    out = {"tree": tree, "seconds": round(now - a["started"])}
+    out = {"tree": tree, "seconds": round(now - a["started"]), "reader": notes.get("reader", "rules")}
     out.update(_eval_tree(tree))
     if notes.get("error"):
         out["error"] = notes["error"] + ": write each step as  name = value  in the box, or add numbers to your reasoning"
@@ -147,12 +154,14 @@ def api_dispute(body):
 def api_vet(body):
     if body.get("market") not in store.MARKETS:
         raise ApiError("pick India or Singapore")
-    return vetter.vet(body.get("question", ""), body["market"])
+    v = vetter.vet(body.get("question", ""), body["market"])
+    VETS[v["scope"]] = v
+    return v
 
 
 def api_custom_add(body):
-    """Re-runs the vetter on the server rather than trusting a proposal sent back by the page."""
-    v = vetter.vet(body.get("question", ""), body.get("market"))
+    """Uses the vetter result held on the server, never a proposal sent back by the page."""
+    v = VETS.get(body.get("scope")) or vetter.vet(body.get("question", ""), body.get("market"))
     if not v["verdict"]["can_add"]:
         raise ApiError("the vetter didn't approve this topic")
     case = store.add_custom(v["proposal"], {k: v[k] for k in ("answerable", "reasonable", "verdict")})
@@ -169,7 +178,7 @@ def api_recall(body):
 
 
 def api_eval(body):
-    return eval_reviewer.run()
+    return eval_reviewer.run(live=bool(body.get("live")))
 
 
 def api_progress(q):
@@ -210,7 +219,7 @@ def api_progress(q):
         "outcomes": {k: sum(h["outcome"] == k for h in hist) for k in reviewer.OUTCOMES},
         "outcome_labels": reviewer.OUTCOMES,
         "reviewer": {"eval": eval_reviewer.last(), "disputes": len(disputes), "findings_shown": n_findings},
-        "mode": MODE,
+        **mode_info(),
     }
 
 
@@ -232,6 +241,10 @@ class Handler(SimpleHTTPRequestHandler):
 
     def log_message(self, *a):
         pass
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")  # always serve the current page code
+        super().end_headers()
 
     def send_json(self, obj, code=200):
         data = json.dumps(obj).encode()
@@ -264,5 +277,10 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     store.init()
-    print(f"Educated Guess on http://localhost:{PORT}  [mode: {MODE}]")
+    if "--mock" in sys.argv or os.environ.get("EG_MODE") == "mock":
+        llm.WHY_MOCK = "started with --mock"
+    else:
+        ok, why = llm.enable_live()
+        print(("Live mode: " if ok else "Mock mode: ") + why)
+    print(f"Educated Guess on http://localhost:{PORT}  [mode: {llm.MODE}]")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

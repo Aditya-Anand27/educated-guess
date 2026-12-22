@@ -1,9 +1,11 @@
 """Agent 2: the reasoning reviewer.
 
 Step 1  read_reasoning: turns your sentences into a driver tree, which you then confirm.
-        Mock: rules that follow a chain of clauses. Live (to be wired): Claude does this.
+        Mock: rules that follow a chain of clauses. Live: Claude transcribes it, faithfully,
+        mistakes included; the code then evaluates the tree.
 Pass A  logic_checks: looks for logic errors WITHOUT seeing the real answer, so the
-        critique can't be "it's wrong, so the logic must be bad".
+        critique can't be "it's wrong, so the logic must be bad". Live: Claude does the
+        judgement calls; arithmetic checks stay in code either way.
 Pass B  compare: with the answer, checks each assumption against benchmark data and
         works out, in code, what fixing each one alone would have done.
 """
@@ -11,6 +13,7 @@ import re
 
 import engine
 import store
+from agents import llm
 
 STOP = set("""a an the of in on at to for and or but so is are was were be been it its it's that this these those
 there their they them we i you my our your about around roughly approx approximately say let let's assume assuming
@@ -119,6 +122,15 @@ def read_reasoning(text):
 
 # ---------- matching your assumptions to benchmark drivers ----------
 
+def _plausible(d, v):
+    """Sanity limits before a step counts as the same thing as a benchmark driver."""
+    if (d["unit"] == "share") != (0 < v < 1):
+        return False
+    if d["type"] == "base" and v < 1e4:
+        return False
+    return not (d["type"] == "lifespan" and not 0.5 <= v <= 60)
+
+
 def match_drivers(steps, case):
     """Greedy match of each leaf to at most one of the case's benchmark drivers, by keywords
     in the step's name and reason, with sanity limits on the value (shares must be < 1, etc.)."""
@@ -134,12 +146,7 @@ def match_drivers(steps, case):
             hits = sum(1 for k in d["keywords"] if k in text)
             if not hits:
                 continue
-            share = d["unit"] == "share"
-            if share != (0 < v < 1):
-                continue
-            if d["type"] == "base" and v < 1e4:
-                continue
-            if d["type"] == "lifespan" and not 0.5 <= v <= 60:
+            if not _plausible(d, v):
                 continue
             cands.append((hits, s["name"], key))
     matched, used_keys = {}, set()
@@ -224,6 +231,13 @@ def logic_checks(steps, case, reasoning, typed_final, notes):
             f"{engine.fmt(typed_final, case['market'])}. That's an arithmetic slip, or a step you did in your head "
             "and didn't write down."))
     for cp in notes.get("checkpoints", []):
+        if cp.get("step"):  # the live reader ties each stated total to a step of the tree
+            partial = env.get(cp["step"])
+            if partial and engine.factor_off(cp["said"], partial) > 1.1:
+                findings.append(_f("checkpoint_slip", "minor", "A sum along the way doesn't add up",
+                    f"You said \"{cp['clause']}\", but your numbers up to that point give {engine.fmt(partial, case['market'])}.",
+                    [cp["step"]]))
+            continue
         formula = notes.get("formula", [])[:cp["after"]]
         if not formula:
             continue
@@ -255,7 +269,8 @@ def logic_checks(steps, case, reasoning, typed_final, notes):
 
 # ---------- pass B: with the answer ----------
 
-ORDER = ["final_mismatch", "stock_flow", "period_mismatch", "wrong_base", "double_count"]
+ORDER = ["final_mismatch", "stock_flow", "period_mismatch", "wrong_base", "double_count", "unit_error",
+         "wrong_structure", "missing_segment", "other"]
 OUTCOMES = {
     "solid": "Solid: sound logic and close to the answer",
     "wrong_facts": "Sound logic, wrong facts",
@@ -388,14 +403,187 @@ def compare(steps, case, findings, matched, typed_final, low, high):
     }
 
 
+# ---------- live mode: Claude reads and judges; the code still does every sum ----------
+
+READ_SYSTEM = """You turn a student's written guesstimate (an MBA case-interview estimate) into a driver tree.
+Transcribe faithfully. Do NOT fix their mistakes, change their numbers, add steps they didn't take, or
+skip steps they did take: the tree is checked for errors afterwards, so an error you correct is an error
+the student never learns about.
+
+Rules for the tree:
+- One step per number the student used, in the order they used it, plus one step per operation they did.
+- Leaf step: value is the number exactly as they wrote it, e.g. "1.44B", "50%", "2.5 crore", "3,000", "10".
+- Computed step: value is an expression using only earlier step names, numbers, + - * / ( ).
+- Names are short snake_case and say what the number is (households, share_with_bike, years_before_replace).
+- The last step must be named answer and compute their estimate from their own steps, even if the final
+  number they typed differs from their own arithmetic.
+- Leave out the sanity check at the end: it isn't part of the estimate.
+- "said" quotes the student's own words for that step, briefly.
+- If they state a running total along the way ("so that's about 30 crore households"), make the computed
+  step that total belongs to and list it under stated_totals with the step's name and the number they said.
+- If there are no usable numbers at all, return no steps."""
+
+READ_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["steps", "stated_totals"],
+    "properties": {
+        "steps": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["name", "value", "said"],
+            "properties": {"name": {"type": "string"}, "value": {"type": "string"}, "said": {"type": "string"}}}},
+        "stated_totals": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["step", "said_value", "said"],
+            "properties": {"step": {"type": "string"}, "said_value": {"type": "string"}, "said": {"type": "string"}}}},
+    },
+}
+
+FINDING_IDS = ["stock_flow", "period_mismatch", "wrong_base", "double_count", "missing_growth", "unit_error",
+               "missing_segment", "wrong_structure", "no_basis", "no_sanity_check", "other"]
+
+CRITIC_SYSTEM = """You review the LOGIC of a student's guesstimate for an MBA case interview. You are not
+shown the real answer, on purpose: judge the structure, never whether the final number "looks right".
+
+Look for these problems (use the id given):
+- stock_flow: the question asks for a flow (sales, trips per day) but the tree counts a stock (things that
+  exist), or the reverse, with no conversion (lifespan, replacement cycle, frequency).
+- period_mismatch: the drivers are per day/month but the question is per year (or similar) with no conversion.
+- wrong_base: a share or rate applied to the wrong base, e.g. a per-household share multiplied by people.
+- double_count: something counted twice, e.g. "movements" already include arrivals and departures, then x2.
+- missing_growth: sales in a growing market built from replacement only, with no first-time buyers.
+- unit_error: units that don't follow through (litres vs millilitres, people vs households, lakh vs crore slip).
+- missing_segment: a large segment left out that changes the answer materially (e.g. only urban households).
+- wrong_structure: the tree can't produce what the question asks for, for some other structural reason.
+- no_basis: assumptions with no reason given at all, that an interviewer would challenge (list them in lines).
+- no_sanity_check: no cross-check of the answer from a second angle at the end.
+- other: any other real logic problem.
+Severity: major only if it changes the structure or likely shifts the answer by 2x or more; otherwise minor.
+Don't report arithmetic slips; the code checks the arithmetic. Don't nitpick: only problems an interviewer
+would actually raise. Report nothing if the logic is sound. Write to the student as "you", briefly and plainly.
+lines: the tree step names each finding is about.
+
+Also map tree steps to the benchmark drivers listed, only where the step is clearly the same quantity on the
+same basis (a per-household share is not a per-person share). Leave a step out if nothing matches.
+strengths: one or two specific things the student did well, if any."""
+
+
+def _critic_schema(step_names, drivers):
+    return {
+        "type": "object", "additionalProperties": False, "required": ["findings", "matches", "strengths"],
+        "properties": {
+            "findings": {"type": "array", "items": {
+                "type": "object", "additionalProperties": False,
+                "required": ["id", "severity", "title", "detail", "lines"],
+                "properties": {"id": {"type": "string", "enum": FINDING_IDS},
+                               "severity": {"type": "string", "enum": ["major", "minor"]},
+                               "title": {"type": "string"}, "detail": {"type": "string"},
+                               "lines": {"type": "array", "items": {"type": "string"}}}}},
+            "matches": {"type": "array", "items": {
+                "type": "object", "additionalProperties": False, "required": ["step", "driver"],
+                "properties": {"step": {"type": "string", "enum": step_names or ["none"]},
+                               "driver": {"type": "string", "enum": drivers or ["none"]}}}},
+            "strengths": {"type": "array", "items": {"type": "string"}},
+        },
+    }
+
+
+def _snake(name, used):
+    n = re.sub(r"[^a-z0-9_]+", "_", name.lower()).strip("_") or "step"
+    if n[0].isdigit():
+        n = "n_" + n
+    base, i = n, 2
+    while n in used:
+        n, i = f"{base}_{i}", i + 1
+    used.add(n)
+    return n
+
+
+def read_live(text, scope):
+    out = llm.call_json(scope, "reviewer", "read your reasoning into a tree", READ_SYSTEM,
+                        f"The student's reasoning:\n\n{text}", READ_SCHEMA, effort="low")
+    if not out["steps"]:
+        return "", {"source": "sentences", "checkpoints": [], "error": "no numbers found in your reasoning"}
+    used, rename, lines = set(), {}, []
+    for s in out["steps"][:-1]:
+        rename[s["name"]] = _snake(s["name"], used | {"answer"})
+    rename[out["steps"][-1]["name"]] = "answer"
+    for s in out["steps"]:
+        expr = s["value"].strip()
+        for old in sorted(rename, key=len, reverse=True):  # longest first so names inside names stay intact
+            expr = re.sub(rf"(?<![\w.]){re.escape(old)}(?![\w])", rename[old], expr)
+        said = s["said"].replace('"', "'").replace("\n", " ").strip()
+        lines.append((rename[s["name"]], expr, said))
+    w = max(len(n) for n, _, _ in lines)
+    tree = "\n".join(f"{n.ljust(w)} = {e}" + (f"   # you said: \"{c}\"" if c else "") for n, e, c in lines)
+    engine.parse_tree(tree)  # raises TreeError if Claude wrote something the engine can't evaluate
+    cps = [{"said": engine.parse_number(t["said_value"]), "step": rename.get(t["step"]), "clause": t["said"]}
+           for t in out["stated_totals"] if rename.get(t["step"]) and engine.parse_number(t["said_value"])]
+    return tree, {"source": "sentences", "checkpoints": cps, "reader": "claude"}
+
+
+def read(text, scope):
+    """Step 1, in whichever mode is on. A typed  name = value  tree is always used as it is."""
+    tree, notes = read_reasoning(text)
+    if notes["source"] == "tree" or not llm.is_live():
+        return tree, notes
+    try:
+        return read_live(text, scope)
+    except (llm.LiveError, engine.TreeError, KeyError, ValueError) as e:
+        llm.fell_back(scope, "reviewer", "reading", e)
+        return tree, dict(notes, reader="rules (Claude failed)")
+
+
+def logic_live(steps, case, reasoning, typed_final, notes, scope):
+    """Pass A with Claude. The arithmetic checks (final mismatch, sums along the way) stay in code."""
+    rule_findings, _ = logic_checks(steps, case, reasoning, typed_final, notes)
+    arithmetic = [f for f in rule_findings if f["id"] in ("final_mismatch", "checkpoint_slip")]
+    env = engine.evaluate(steps)
+    names = [s["name"] for s in steps]
+    leaves = [s["name"] for s in steps if s["leaf"]]
+    tree = "\n".join(f"{s['name']} = {s['expr']}   (= {engine.fmt(env[s['name']], case['market'])})"
+                     + (f"   # {s['reason']}" if s["reason"] else "") for s in steps)
+    drivers = [f"- {k}: {store.BENCH[k]['label']} ({store.BENCH[k]['unit']}"
+               + (", per household" if store.BENCH[k].get("per") == "household" else "") + ")" for k in case["drivers"]]
+    user = (f"Market: {store.MARKETS[case['market']]}\nQuestion: {case['question']}\n"
+            f"Counts as: {case['definition']}\nUnit: {case['unit']}\n"
+            f"Kind: {case['kind']} (period: {case['period']})"
+            + ("\nThis is a growing market." if case.get("growth") else "")
+            + f"\n\nThe student's reasoning:\n{reasoning}\n\nTheir tree, with values the code computed:\n{tree}"
+            + (f"\n\nBenchmark drivers to map steps to:\n" + "\n".join(drivers) if drivers else ""))
+    out = llm.call_json(scope, "reviewer", "pass A: check the logic (no answer shown)", CRITIC_SYSTEM, user,
+                        _critic_schema(names, list(case["drivers"])), effort="medium")
+    findings = list(arithmetic)
+    for f in out["findings"]:
+        if any(x["id"] == f["id"] for x in findings):
+            continue
+        findings.append(_f(f["id"], f["severity"], f["title"], f["detail"], [l for l in f["lines"] if l in names]))
+    matched, used = {}, set()
+    for m in out["matches"]:
+        if m["step"] in leaves and m["driver"] in case["drivers"] and m["step"] not in matched \
+                and m["driver"] not in used and _plausible(store.BENCH[m["driver"]], env[m["step"]]):
+            matched[m["step"]] = m["driver"]
+            used.add(m["driver"])
+    return findings, matched, out["strengths"]
+
+
 def review(steps, case, reasoning, typed_final, low, high, notes, scope):
-    findings, matched = logic_checks(steps, case, reasoning, typed_final, notes)
+    strengths, by = [], "rules"
+    if llm.is_live():
+        try:
+            findings, matched, strengths = logic_live(steps, case, reasoning, typed_final, notes, scope)
+            by = "claude"
+        except (llm.LiveError, KeyError, ValueError) as e:
+            llm.fell_back(scope, "reviewer", "logic check", e)
+    if by == "rules":
+        findings, matched = logic_checks(steps, case, reasoning, typed_final, notes)
     store.trace(scope, "reviewer", "pass A: logic checked without the answer",
-                {"findings": [f["id"] for f in findings], "matched_drivers": matched})
+                {"by": by, "findings": [f["id"] for f in findings], "matched_drivers": matched},
+                mode=llm.MODE)
     result = compare(steps, case, findings, matched, typed_final, low, high)
-    store.trace(scope, "reviewer", "pass B: compared with the answer",
+    store.trace(scope, "reviewer", "pass B: compared with the answer (in code)",
                 {"outcome": result["outcome"], "factor": result["factor"], "in_range": result["in_range"],
-                 "assumptions_checked": len(result["assumptions"]), "unchecked": result["unchecked"]})
+                 "assumptions_checked": len(result["assumptions"]), "unchecked": result["unchecked"]}, mode=llm.MODE)
+    if strengths and result["good"].startswith("You committed to a number"):
+        result["good"] = strengths[0]  # rules found nothing specific to praise; Claude's note is better
+    result["strengths"] = strengths
     result["findings"] = findings
     result["tree"] = engine.public(steps)
+    result["reviewed_by"] = by
     return result

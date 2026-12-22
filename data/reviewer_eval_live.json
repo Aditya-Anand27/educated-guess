@@ -1,0 +1,122 @@
+{
+ "ran": 1797954136.456085,
+ "by": "claude",
+ "model": "claude-opus-5-5",
+ "planted_errors": 8,
+ "caught": 8,
+ "missed": 0,
+ "false_alarms": 2,
+ "outcomes_right": 9,
+ "cases": 9,
+ "rows": [
+  {
+   "id": "p1",
+   "case": "in-2w-sales",
+   "planted": "Counts the fleet (a stock) as annual sales (a flow)",
+   "caught": [
+    "stock_flow"
+   ],
+   "missed": [],
+   "false_alarms": [
+    "missing_growth"
+   ],
+   "outcome": "flawed_logic",
+   "expected_outcome": "flawed_logic"
+  },
+  {
+   "id": "p2",
+   "case": "in-car-sales",
+   "planted": "Applies a share of households to the number of people",
+   "caught": [
+    "wrong_base"
+   ],
+   "missed": [],
+   "false_alarms": [],
+   "outcome": "flawed_logic",
+   "expected_outcome": "flawed_logic"
+  },
+  {
+   "id": "p3",
+   "case": "sg-mrt",
+   "planted": "Annual trips given as the daily answer",
+   "caught": [
+    "period_mismatch"
+   ],
+   "missed": [],
+   "false_alarms": [],
+   "outcome": "flawed_logic",
+   "expected_outcome": "flawed_logic"
+  },
+  {
+   "id": "p4",
+   "case": "sg-changi",
+   "planted": "Doubles aircraft movements that already count both directions",
+   "caught": [
+    "double_count"
+   ],
+   "missed": [],
+   "false_alarms": [],
+   "outcome": "flawed_logic",
+   "expected_outcome": "flawed_logic"
+  },
+  {
+   "id": "p5",
+   "case": "sg-hdb",
+   "planted": "Final answer typed with an extra zero",
+   "caught": [
+    "final_mismatch"
+   ],
+   "missed": [],
+   "false_alarms": [],
+   "outcome": "flawed_logic",
+   "expected_outcome": "flawed_logic"
+  },
+  {
+   "id": "p6",
+   "case": "in-phones",
+   "planted": "Two wrong assumptions that cancel out",
+   "caught": [],
+   "missed": [],
+   "false_alarms": [
+    "missing_growth"
+   ],
+   "outcome": "accident",
+   "expected_outcome": "accident"
+  },
+  {
+   "id": "p7",
+   "case": "in-air-pax",
+   "planted": "Nothing: a clean answer (tests for false alarms)",
+   "caught": [],
+   "missed": [],
+   "false_alarms": [],
+   "outcome": "solid",
+   "expected_outcome": "solid"
+  },
+  {
+   "id": "p8",
+   "case": "in-2w-sales",
+   "planted": "Replacement only; forgets first-time buyers in a growing market",
+   "caught": [
+    "missing_growth"
+   ],
+   "missed": [],
+   "false_alarms": [],
+   "outcome": "solid",
+   "expected_outcome": "solid"
+  },
+  {
+   "id": "p9",
+   "case": "in-upi",
+   "planted": "Multiplication slip along the way, carried into the final answer",
+   "caught": [
+    "checkpoint_slip",
+    "final_mismatch"
+   ],
+   "missed": [],
+   "false_alarms": [],
+   "outcome": "flawed_logic",
+   "expected_outcome": "flawed_logic"
+  }
+ ]
+}
