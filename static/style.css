@@ -145,3 +145,4 @@ select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border
 .callout.amber { border-color: var(--amber); background: var(--amber-soft); }
 .tag.warn { background: var(--amber-soft); color: var(--amber); }
 @media (max-width: 760px) { .vet-grid { grid-template-columns: 1fr; } }
+.tag.fresh { background: var(--green-soft); color: var(--green); }

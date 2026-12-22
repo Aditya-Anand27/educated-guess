@@ -121,13 +121,13 @@ def call_json(scope, agent, purpose, system, user, schema, effort="low", max_tok
     return json.loads(text)
 
 
-def call_web_research(scope, agent, purpose, system, user, effort="medium", max_turns=4):
+def call_web_research(scope, agent, purpose, system, user, effort="medium", max_turns=4, max_searches=4):
     """A call with web search. Returns (notes text, set of URLs the search actually returned)."""
     messages = [{"role": "user", "content": user}]
     texts, urls = [], set()
     for _ in range(max_turns):
         resp = _send(scope, agent, purpose, max_tokens=16000, system=system, messages=messages,
-                     tools=[WEB_SEARCH], output_config={"effort": effort})
+                     tools=[dict(WEB_SEARCH, max_uses=max_searches)], output_config={"effort": effort})
         for b in resp.content:
             if b.type == "web_search_tool_result" and isinstance(b.content, list):
                 urls.update(r.url for r in b.content if getattr(r, "url", None))

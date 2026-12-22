@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, case_
 CREATE TABLE IF NOT EXISTS cards    (driver_key TEXT PRIMARY KEY, created REAL, card TEXT, due REAL,
                                      interval_days REAL, reps INTEGER, lapses INTEGER, from_attempt INTEGER);
 CREATE TABLE IF NOT EXISTS custom_cases (id TEXT PRIMARY KEY, created REAL, question TEXT, market TEXT, vet TEXT, case_json TEXT);
+CREATE TABLE IF NOT EXISTS verified (driver_key TEXT PRIMARY KEY, ts REAL, status TEXT, value REAL,
+                                     source TEXT, url TEXT, note TEXT, hook TEXT);
 CREATE TABLE IF NOT EXISTS disputes (id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER, finding TEXT,
                                      note TEXT, ts REAL);
 """
@@ -31,6 +33,7 @@ def init():
     os.makedirs(DATA, exist_ok=True)
     with db() as c:
         c.executescript(SCHEMA)
+    apply_verified()
 
 
 def _load(name):
@@ -38,7 +41,30 @@ def _load(name):
         return json.load(f)
 
 
-BENCH = {k: dict(v, key=k) for k, v in _load("benchmarks.json").items() if not k.startswith("_")}
+BENCH = {k: dict(v, key=k, bank_value=v["value"], verified=False, source="benchmark bank (from memory, unverified)")
+         for k, v in _load("benchmarks.json").items() if not k.startswith("_")}
+
+
+def apply_verified():
+    """Benchmarks the live researcher checked against a source replace the bank's figures."""
+    with db() as c:
+        rows = [dict(r) for r in c.execute("SELECT * FROM verified")]
+    for r in rows:
+        b = BENCH.get(r["driver_key"])
+        if not b:
+            continue
+        if r["status"] in ("confirmed", "corrected") and r["value"]:
+            b.update(value=r["value"], verified=True, source=r["source"], url=r["url"], check_note=r["note"],
+                     hook=r["hook"] or b["hook"])
+        else:
+            b.update(check_note=r["note"])  # searched, but no source backed it: keep the bank figure, flagged
+
+
+def save_verified(key, status, value, source, url, note, hook):
+    with db() as c:
+        c.execute("INSERT OR REPLACE INTO verified VALUES (?,?,?,?,?,?,?,?)",
+                  (key, time.time(), status, value, source, url, note, hook))
+    apply_verified()
 CASES = _load("cases.json")
 CASE_BY_ID = {c["id"]: c for c in CASES}
 MARKETS = {"IN": "India", "SG": "Singapore"}
@@ -55,10 +81,11 @@ def get_case(cid):
     return json.loads(r["case_json"])
 
 
-def add_custom(case, vet):
+def add_custom(case, vet, prefix="custom"):
+    """A case you brought (custom-N) or one the live case setter found (fresh-N)."""
     with db() as c:
-        n = c.execute("SELECT COUNT(*) FROM custom_cases").fetchone()[0] + 1
-        case = dict(case, id=f"custom-{n}")
+        n = c.execute("SELECT COUNT(*) FROM custom_cases WHERE id LIKE ?", (prefix + "-%",)).fetchone()[0] + 1
+        case = dict(case, id=f"{prefix}-{n}")
         c.execute("INSERT INTO custom_cases VALUES (?,?,?,?,?,?)",
                   (case["id"], time.time(), case["question"], case["market"], json.dumps(vet), json.dumps(case)))
     return case

@@ -55,6 +55,14 @@ def api_new_set(body):
     return {"set": case_setter.build_set(today(), force=True), **mode_info()}
 
 
+def api_fresh(body):
+    try:
+        r = case_setter.find_fresh(today())
+    except llm.LiveError as e:
+        raise ApiError(f"Claude call failed: {e}")
+    return dict(r, set=case_setter.get_set(today()), **mode_info())
+
+
 def api_start(body):
     case = get_case(body["case_id"])
     with store.db() as c:
@@ -126,6 +134,17 @@ def api_review(body):
         store.trace(f"attempt:{a['id']}", "reviewer", "you corrected the tree before review", {})
     scope = f"attempt:{a['id']}"
     r = reviewer.review(steps, case, a["reasoning"], a["final"], a["low"], a["high"], notes, scope)
+    if llm.is_live():  # check the benchmarks you missed against sources before they become cards
+        off = [x["driver"] for x in r["assumptions"] if x["factor"] and x["factor"] >= researcher.OFF_THRESHOLD]
+        todo = researcher.unverified(off)
+        if todo:
+            try:
+                checked = researcher.verify(todo, scope)
+                if any(v in ("confirmed", "corrected") for v in checked.values()):
+                    r = reviewer.rescore(steps, case, r, a["final"], a["low"], a["high"])
+                    store.trace(scope, "reviewer", "pass B re-run with sourced benchmarks", {"checked": checked}, mode="live")
+            except (llm.LiveError, KeyError, ValueError) as e:
+                llm.fell_back(scope, "researcher", "benchmark check", e)
     made, again = researcher.make_cards(a["id"], r, case, scope)
     r["new_cards"], r["missed_again"] = made, again
     r["question"], r["market"] = case["question"], case["market"]
@@ -230,7 +249,7 @@ def api_traces(q):
 
 GET_ROUTES = {"/api/today": api_today, "/api/attempt": api_attempt, "/api/deck": api_deck,
               "/api/progress": api_progress, "/api/traces": api_traces}
-POST_ROUTES = {"/api/set/new": api_new_set, "/api/attempt/start": api_start, "/api/attempt/read": api_read,
+POST_ROUTES = {"/api/set/new": api_new_set, "/api/set/fresh": api_fresh, "/api/attempt/start": api_start, "/api/attempt/read": api_read,
                "/api/tree/eval": api_tree_eval, "/api/attempt/review": api_review, "/api/dispute": api_dispute,
                "/api/deck/recall": api_recall, "/api/custom/vet": api_vet, "/api/custom/add": api_custom_add, "/api/eval/run": api_eval}
 

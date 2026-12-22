@@ -301,6 +301,7 @@ def compare(steps, case, findings, matched, typed_final, low, high):
         moved = r["fixed_answer"] / tree_val if tree_val else 1
         assumptions.append({
             "name": r["name"], "driver": d["key"], "label": d["label"], "type": d["type"],
+            "verified": d["verified"], "source": d["source"], "url": d.get("url"),
             "yours": mine, "yours_fmt": engine.fmt(mine, m), "real": d["value"], "real_fmt": engine.fmt(d["value"], m),
             "factor": round(f, 2) if f else None,
             "fixed_answer": r["fixed_answer"], "fixed_fmt": engine.fmt(r["fixed_answer"], m),
@@ -586,4 +587,15 @@ def review(steps, case, reasoning, typed_final, low, high, notes, scope):
     result["findings"] = findings
     result["tree"] = engine.public(steps)
     result["reviewed_by"] = by
+    return result
+
+
+def rescore(steps, case, prev, typed_final, low, high):
+    """Pass B again, in code, after the researcher replaced benchmark figures with sourced ones."""
+    matched = {a["name"]: a["driver"] for a in prev["assumptions"]}
+    result = compare(steps, case, prev["findings"], matched, typed_final, low, high)
+    for k in ("strengths", "findings", "tree", "reviewed_by"):
+        result[k] = prev[k]
+    if prev["strengths"] and result["good"].startswith("You committed to a number"):
+        result["good"] = prev["strengths"][0]
     return result

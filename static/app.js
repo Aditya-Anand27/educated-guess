@@ -41,7 +41,7 @@ async function loadToday(force) {
     <div class="head-row">
       <div><h2>Today's cases</h2>
         <div class="muted">${esc(new Date(s.day).toDateString())} · ${done} of ${s.cases.length} done · India and Singapore</div></div>
-      <button id="btn-newset" class="ghost">Prepare a new set</button>
+      <span><button id="btn-newset" class="ghost">Prepare a new set</button>${state.live ? ` <button id="btn-fresh" class="ghost" title="Claude searches recent published figures; about $0.40">Find 2 fresh cases (~$0.40)</button>` : ""}</span>
     </div>
     <div class="card step byo">
       <h3 style="margin:0 0 4px">Bring your own case</h3>
@@ -54,10 +54,20 @@ async function loadToday(force) {
       <p id="byo-err" class="error"></p>
       <div id="byo-out"></div>
     </div>
+    <p id="fresh-msg" class="small muted"></p>
     <div class="case-grid">${s.cases.map(caseCard).join("")}</div>
     ${s.rejected.length ? `<details class="rejected muted"><summary>The case setter rejected ${s.rejected.length} candidate${s.rejected.length > 1 ? "s" : ""} at the quality gate</summary>
       <ul>${s.rejected.map((r) => `<li><b>${esc(r.question)}</b>: ${esc(r.problem)}. ${esc(r.detail)}</li>`).join("")}</ul></details>` : ""}`;
   $("#btn-newset").onclick = () => loadToday(true);
+  if ($("#btn-fresh")) $("#btn-fresh").onclick = async () => {
+    $("#btn-fresh").disabled = true; $("#fresh-msg").textContent = "Claude is searching recent statistics and filings (a minute or two)…";
+    try {
+      const r = await api("/api/set/fresh", {});
+      await loadToday();
+      $("#fresh-msg").textContent = `${r.added.length} fresh case${r.added.length === 1 ? "" : "s"} added` +
+        (r.rejected.length ? `; ${r.rejected.length} rejected at the quality gate (${r.rejected.map((x) => x.problem).join(", ")}).` : ".");
+    } catch (e) { $("#fresh-msg").textContent = e.message; $("#btn-fresh").disabled = false; }
+  };
   $("#byo-go").onclick = vetTopic;
   $("#byo-q").onkeydown = (e) => { if (e.key === "Enter") vetTopic(); };
   for (const b of document.querySelectorAll("[data-start]")) b.onclick = () => startCase(b.dataset.start);
@@ -68,7 +78,7 @@ function caseCard(c) {
   const a = c.attempt;
   return `<div class="card case-card">
     <div class="tags"><span class="tag mkt">${esc(c.market_name)}</span><span class="tag">${esc(c.industry)}</span>
-      <span class="tag" title="difficulty">${dots(c.difficulty)}</span>${c.scored ? "" : '<span class="tag warn">Logic review only</span>'}</div>
+      <span class="tag" title="difficulty">${dots(c.difficulty)}</span>${c.scored ? "" : '<span class="tag warn">Logic review only</span>'}${c.fresh ? '<span class="tag fresh" title="Found by the live case setter, with a sourced answer">Fresh · sourced</span>' : ""}</div>
     <div class="q">${esc(c.question)}</div>
     ${a ? `<div class="done-line"><span class="outcome o-${a.outcome}">${a.factor != null ? a.factor + "x off" : "reviewed"}</span>
             <button class="link" data-open="${a.id}">See the review</button></div>`
@@ -225,7 +235,7 @@ function reviewHtml(r, aid) {
       <div class="small" style="margin-top:4px"><button class="link" data-dispute="${f.id}">I disagree</button> <span class="disputed"></span></div></div>`).join("")
     : `<p class="muted">No logic problems found.</p>`;
   const rows = r.assumptions.map((a) => `<tr><td>${esc(a.label)}<div class="muted small mono">${esc(a.name)}</div></td>
-      <td class="num">${esc(a.yours_fmt)}</td><td class="num">${esc(a.real_fmt)}</td>
+      <td class="num">${esc(a.yours_fmt)}</td><td class="num">${esc(a.real_fmt)}${a.verified ? ` <a class="small" title="${esc(a.source)}" href="${esc(a.url || "#")}" target="_blank" rel="noopener noreferrer">✓ sourced</a>` : ""}</td>
       ${a.factor == null ? `<td colspan="2" class="small muted">${esc(a.note || "not comparable")}</td>`
         : `<td class="num ${a.factor >= 1.5 ? "off" : "ok"}">${a.factor}x</td>
       <td class="num">${esc(a.fixed_fmt)} ${a.fixed_factor != null ? `<span class="muted small">(${a.fixed_factor}x off)</span>` : ""}</td>`}</tr>`).join("");
@@ -251,9 +261,10 @@ function reviewHtml(r, aid) {
         : `<p class="muted">None of your steps matched a benchmark I hold, so I couldn't check them. Naming steps plainly (households, ownership, lifespan) helps.</p>`}
     </div>
 
-    ${cards.length ? `<div class="section"><h3>Added to your reference deck</h3>${cards.map(([k, c]) => `<div class="cardlet"><b>${k}:</b> ${esc(c.label)} ≈ <b>${esc(c.value_fmt)}</b> ${esc(c.unit !== "share" ? c.unit : "")}<div class="small">${esc(c.hook)} <span class="muted">(you said ${esc(c.you_said)})</span></div></div>`).join("")}</div>` : ""}
+    ${cards.length ? `<div class="section"><h3>Added to your reference deck</h3>${cards.map(([k, c]) => `<div class="cardlet"><b>${k}:</b> ${esc(c.label)} ≈ <b>${esc(c.value_fmt)}</b> ${esc(c.unit !== "share" ? c.unit : "")}<div class="small">${esc(c.hook)} <span class="muted">(you said ${esc(c.you_said)})</span></div><div class="small muted">Source: ${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.source)}</a>` : esc(c.source)}</div></div>`).join("")}</div>` : ""}
 
-    <p class="small muted section">Source: ${esc(r.source || "none found")}. Definition: ${esc(r.definition)} <b>Mock figures are from memory and unverified.</b></p>
+    <p class="small muted section">Source: ${esc(r.source || "none found")}. Definition: ${esc(r.definition)}
+      ${r.assumptions.some((a) => !a.verified) ? "<b>Benchmarks without ✓ sourced are from the hand-written bank: from memory and unverified.</b>" : ""}</p>
     <div class="row"><button class="primary" data-nav-go="today">Back to today's cases</button><button class="ghost" data-show-traces="${aid}">What the agents did</button></div>
   </div>`;
 }
@@ -295,7 +306,7 @@ async function loadDeck() {
         <div id="rc-out" class="small"></div></div>`
       : `<div class="card step muted">${d.cards.length ? "Nothing due. Come back later." : "Empty so far. Cards appear when one of your assumptions is 1.5x or more off."}</div>`}
     ${d.cards.length ? `<div class="section deck-list"><h3>All cards (${d.cards.length})</h3>${d.cards.map((c) => `<div class="cardlet"><div><b>${esc(c.label)}</b> ≈ ${esc(c.value_fmt)}
-        <div class="small">${esc(c.hook)}</div><div class="small muted">From: ${esc(c.case)} · you said ${esc(c.you_said)} · ${esc(c.source)}</div></div>
+        <div class="small">${esc(c.hook)}</div><div class="small muted">From: ${esc(c.case)} · you said ${esc(c.you_said)} · ${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.source)}</a>` : esc(c.source)}</div></div>
         <div class="small muted" style="white-space:nowrap">${fmtDue(c)}<br>missed ${c.lapses}x</div></div>`).join("")}</div>` : ""}`;
   if (due.length) {
     $("#rc-guess").focus();

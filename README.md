@@ -4,9 +4,9 @@ A trainer for MBA case guesstimates, with cases set in India and Singapore. You 
 
 **Two modes.**
 - **Mock mode** needs nothing but Python. All four agents run on rules and a hand-written bank, at no cost.
-- **Live mode** uses Claude (`claude-opus-5-5`) for the reasoning reviewer and the case vetter. The case setter and the reference deck still run on rules.
+- **Live mode** uses Claude (`claude-opus-5-5`) in all four agents: reviewing your reasoning, vetting your topics, finding fresh cases and checking benchmark figures. The maths and scoring always stay in code.
 
-**The bank's case figures and benchmarks were written from memory and are unverified.** Topics you check with the live vetter get real, sourced figures.
+**The bank's case figures and benchmarks were written from memory and are unverified.** In live mode they're replaced by sourced figures as the agents check them: a benchmark is marked "✓ sourced" once checked, and fresh cases and vetted topics come with their source.
 
 ## Run
 **Mock mode:** no install needed.
@@ -38,6 +38,8 @@ Rough costs per action, measured:
 | Reviewing a solved case | 2 | ~$0.02 |
 | Vetting a topic with web search | 2 | ~$0.25 |
 | The planted-mistakes test | 18 | ~$0.25 |
+| Finding 2 fresh cases | 2 | ~$0.40 |
+| Checking benchmarks before they become cards (only when you're 1.5x+ off on an unchecked one) | 2 | ~$0.10 each |
 
 $5 of credit covers a lot of practice.
 
@@ -52,10 +54,10 @@ $5 of credit covers a lot of practice.
 ## The agents
 | Agent | File | Mock mode | Live mode |
 |---|---|---|---|
-| Case setter | `agents/case_setter.py` | Picks 5 cases from `data/cases.json`. Every candidate goes through a quality gate, and rejections are logged (2 are planted to be rejected). Balances the two markets, avoids repeating an industry, and leans towards the assumption types you get wrong | *Not yet:* search recent news, filings and statistics for new cases with a sourced answer, behind the same gate |
+| Case setter | `agents/case_setter.py` | Picks 5 cases from `data/cases.json`. Every candidate goes through a quality gate, and rejections are logged (2 are planted to be rejected). Balances the two markets, avoids repeating an industry, and leans towards the assumption types you get wrong | **Live.** "Find 2 fresh cases" (or the nightly job): Claude searches recent statistics and filings for figures that make good guesstimates and writes the cases. The code keeps a case only if it passes the same gate, has a source page the search actually returned, has at least two benchmark drivers, and balances the markets |
 | Reasoning reviewer | `agents/reviewer.py` | Reads your sentences into a tree with rules. **Pass A** (before it sees the answer): stock vs. flow, time-period slips, a household share applied to people, double counting, replacement without growth, arithmetic, unstated assumptions, missing sanity check. **Pass B** (with the answer): compares each assumption with benchmarks and works out what fixing each one alone would do. Labels the outcome (solid / sound logic, wrong facts / flawed logic / right by accident) | **Live.** Claude reads your reasoning into a tree, faithfully, mistakes included. Then, without seeing the answer, it critiques the logic and maps your steps to benchmark drivers. Arithmetic checks, scoring and what-if checks stay in code |
 | Case vetter | `agents/vetter.py` | Checks a topic you suggest: is there a determinable answer, and can it be reasoned to? (see below) | **Live.** Claude searches the web for the published figure and its definition, then judges both checks. A figure counts only if it came from a page the search actually returned. Otherwise the case is logic review only |
-| Reference-deck researcher | `agents/researcher.py` | Turns wrong assumptions into cards from `data/benchmarks.json` | *Not yet:* research each number with web search, dropping any figure whose URL the search didn't return |
+| Reference-deck researcher | `agents/researcher.py` | Turns wrong assumptions into cards from `data/benchmarks.json` | **Live.** Before a card is made, Claude checks the benchmark with web search. A sourced figure (from a page the search returned, and within 5x of the bank's, to catch unit mix-ups) replaces the bank figure everywhere, and your review is re-scored with it in code. If nothing can be sourced, the bank figure stays, flagged as unverified |
 
 ## Bring your own case
 Type a topic on the Today page, e.g. *How many bird species are there in India?*, and the **case vetter** (`agents/vetter.py`) checks two things in order:
@@ -100,9 +102,17 @@ The Progress page also counts how often you disagree with a finding.
 
 ## Running the case setter nightly
 ```bash
-python3 -m agents.case_setter
+python3 -m agents.case_setter --mock
 ```
-This prepares the day's set. To run it automatically, add it to a scheduled job such as cron or launchd.
+```bash
+.venv/bin/python -m agents.case_setter
+```
+The first command prepares the day's set from the bank. The second also finds 2 fresh cases with Claude (about $0.40). To run it automatically, add it to a scheduled job such as cron or launchd.
+
+To check the whole benchmark bank against sources at once (about $0.10 per benchmark):
+```bash
+.venv/bin/python -m agents.researcher --verify-all
+```
 
 ## Data
 Everything is stored locally in `data/`: `educated_guess.db` (sets, attempts, cards, disputes), `traces.jsonl` (every agent step and Claude call, shown under **Behind the scenes**), and `reviewer_eval.json` / `reviewer_eval_live.json`. Delete them to start over. The database and traces are git-ignored.
