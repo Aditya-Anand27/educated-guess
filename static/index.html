@@ -8,15 +8,14 @@
 </head>
 <body>
 <header class="top">
-  <h1>Educated <em>Guess</em></h1>
-  <nav class="nav">
-    <button data-nav="today" class="active">Today</button>
-    <button data-nav="deck">Reference deck <span id="due-pill" class="pill" hidden></span></button>
-    <button data-nav="progress">Progress</button>
-  </nav>
-  <div class="top-actions">
-    <span id="mode-badge" class="badge"></span>
-    <button id="btn-traces" class="ghost">Behind the scenes</button>
+  <div class="top-inner">
+    <h1 class="brand">Educated <em>Guess</em></h1>
+    <nav class="nav" aria-label="Main">
+      <button data-nav="today" class="active">Today</button>
+      <button data-nav="deck">Deck <span id="due-pill" class="pill" hidden></span></button>
+      <button data-nav="progress">Progress</button>
+    </nav>
+    <button id="btn-traces" class="quiet">Behind the scenes</button>
   </div>
 </header>
 
@@ -27,8 +26,9 @@
   <section id="screen-progress" class="screen" hidden></section>
 </main>
 
+<div id="scrim" class="scrim" hidden></div>
 <aside id="drawer" class="drawer" hidden>
-  <div class="drawer-head"><h3>Behind the scenes</h3><button id="drawer-close" class="ghost">Close</button></div>
+  <div class="drawer-head"><h3>Behind the scenes</h3><button id="drawer-close" class="quiet" aria-label="Close">✕</button></div>
   <div id="drawer-body"></div>
 </aside>
 <div id="tooltip" class="tooltip" hidden></div>

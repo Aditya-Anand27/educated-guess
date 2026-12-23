@@ -1,6 +1,6 @@
 """Educated Guess: local server.
 Run:  python3 server.py          live if the anthropic package and credentials are found, else mock
-      python3 server.py --mock   force mock mode (rules only, no AI, no cost)
+      python3 server.py --mock   force mock mode (rules only, no AI)
 then open http://localhost:8766"""
 import json, os, statistics, sys, time
 from datetime import date
@@ -43,7 +43,7 @@ def get_case(cid):
 
 def mode_info():
     return {"mode": llm.MODE, "model": llm.MODEL if llm.is_live() else None,
-            "why_mock": None if llm.is_live() else llm.WHY_MOCK, "spend": llm.spend()}
+            "why_mock": None if llm.is_live() else llm.WHY_MOCK}
 
 
 def api_today(q):
@@ -244,7 +244,11 @@ def api_progress(q):
 
 def api_traces(q):
     scope = q.get("scope")
-    return {"traces": store.traces(scope) if scope else store.traces(limit=80)}
+    traces = store.traces(scope) if scope else store.traces(limit=80)
+    for t in traces:  # the page shows what the agents did, not what it cost
+        hide = {"cost_usd"} | ({"value"} if t["agent"] == "vetter" else set())  # vetter: don't spoil the answer
+        t["detail"] = {k: v for k, v in t["detail"].items() if k not in hide}
+    return {"traces": traces}
 
 
 GET_ROUTES = {"/api/today": api_today, "/api/attempt": api_attempt, "/api/deck": api_deck,

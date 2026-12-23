@@ -29,7 +29,7 @@ Open http://localhost:8766. At startup the server checks your credentials with a
 ### Keys and cost
 - **The app never reads, stores or logs your key.** The Anthropic SDK finds your credentials itself, from `ANTHROPIC_API_KEY` or an `ant auth login` sign-in. Never put a key in this repo: `.env` is git-ignored, but an environment variable is safer still.
 - **Set a spending cap:** prepaid credit with auto-reload off, or a spend limit on a workspace you create for this app.
-- **The header badge shows the estimated spend so far.** Every Claude call is logged with its tokens, searches, cost and time under **Behind the scenes**.
+- **Each Claude call is logged** with its tokens, searches, estimated cost and time in `data/traces.jsonl` (the page's **Behind the scenes** drawer shows what the agents did, not what it cost).
 
 Rough costs per action, measured:
 
